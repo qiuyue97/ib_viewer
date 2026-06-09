@@ -1,13 +1,12 @@
+import asyncio
 import logging
 import math
 import os
 from datetime import datetime, timezone
 
-from ib_insync import IB, Forex, util
+from ib_insync import IB, Forex
 from models import AccountSnapshot, Position
 from options_utils import format_option_symbol, calculate_market_value_with_multiplier, get_option_multiplier
-
-util.startLoop()
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +23,9 @@ for _n in ('ib_insync', 'ib_insync.wrapper', 'ib_insync.ib', 'ib_insync.client')
 
 _ib = IB()
 _usdcnh_contract: Forex | None = None
+# Serialize IB access: the background refresh loop and the REST routes share one
+# non-thread-safe IB client, so only one snapshot may run at a time.
+_snapshot_lock = asyncio.Lock()
 
 
 def _on_ib_error(reqId: int, errorCode: int, errorString: str, contract) -> None:
@@ -73,9 +75,9 @@ def _first_valid_price(*values) -> float | None:
     return None
 
 
-def _ensure_connected():
+async def _ensure_connected():
     if not _ib.isConnected():
-        _ib.connect(
+        await _ib.connectAsync(
             host=os.getenv("IB_HOST", "127.0.0.1"),
             port=int(os.getenv("IB_PORT", "4002")),
             clientId=int(os.getenv("IB_CLIENT_ID", "1")),
@@ -88,15 +90,15 @@ def _ensure_connected():
         _ib.reqMarketDataType(4)
 
 
-def _get_usdcnh_rate() -> tuple[float, str]:
+async def _get_usdcnh_rate() -> tuple[float, str]:
     """Returns (rate, iso_timestamp). Rate is CNY per 1 USD."""
     global _usdcnh_contract
     if _usdcnh_contract is None:
         _usdcnh_contract = Forex("USDCNH")
-        _ib.qualifyContracts(_usdcnh_contract)
+        await _ib.qualifyContractsAsync(_usdcnh_contract)
 
     # Try snapshot tick data first (works during market hours).
-    [ticker] = _ib.reqTickers(_usdcnh_contract)
+    [ticker] = await _ib.reqTickersAsync(_usdcnh_contract)
     rate = _first_valid_price(
         (ticker.bid + ticker.ask) / 2 if ticker.bid and ticker.ask else None,
         ticker.midpoint(),
@@ -107,7 +109,7 @@ def _get_usdcnh_rate() -> tuple[float, str]:
     if rate is None:
         # Fallback: historical MIDPOINT data — free for Forex, always has a
         # close price even on weekends (last known session close).
-        bars = _ib.reqHistoricalData(
+        bars = await _ib.reqHistoricalDataAsync(
             _usdcnh_contract,
             endDateTime="",
             durationStr="2 D",
@@ -148,8 +150,14 @@ def _get_cash_balances(account_id: str) -> tuple[float, float]:
     return cash_usd, cash_cnh
 
 
-def get_snapshot() -> AccountSnapshot:
-    _ensure_connected()
+async def get_snapshot() -> AccountSnapshot:
+    """Build an account snapshot, serialized against concurrent IB access."""
+    async with _snapshot_lock:
+        return await _build_snapshot()
+
+
+async def _build_snapshot() -> AccountSnapshot:
+    await _ensure_connected()
 
     account_id = os.getenv("IB_ACCOUNT_ID", "")
 
@@ -157,7 +165,7 @@ def get_snapshot() -> AccountSnapshot:
     cash_usd, cash_cnh = _get_cash_balances(account_id)
 
     # --- exchange rate ---
-    usdcnh_rate, ts = _get_usdcnh_rate()
+    usdcnh_rate, ts = await _get_usdcnh_rate()
 
     # total cash in CNY: actual CNH held + USD converted (works correctly when
     # cash_usd is negative, e.g. -100 USD × 7.25 = -725 CNY)
@@ -172,7 +180,7 @@ def get_snapshot() -> AccountSnapshot:
     for c in contracts:
         if not c.exchange:
             c.exchange = "SMART"
-    tickers = _ib.reqTickers(*contracts)
+    tickers = await _ib.reqTickersAsync(*contracts)
 
     positions: list[Position] = []
     for pos, ticker in zip(raw_positions, tickers):

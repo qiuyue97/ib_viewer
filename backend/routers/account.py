@@ -8,17 +8,17 @@ router = APIRouter()
 
 
 @router.get("/snapshot", response_model=AccountSnapshot)
-def snapshot():
+async def snapshot():
     try:
-        return get_snapshot()
+        return await get_snapshot()
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"IB connection error: {e}")
 
 
 @router.get("/returns", response_model=ReturnMetrics)
-def returns():
+async def returns():
     try:
-        snap = get_snapshot()
+        snap = await get_snapshot()
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"IB connection error: {e}")
 

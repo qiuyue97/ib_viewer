@@ -68,11 +68,13 @@ async def refresh_loop() -> None:
 
     while True:
         try:
-            # Run the blocking IB call in a thread so the event loop stays
-            # responsive to error callbacks (1100/1102). The timeout ensures
-            # we never hang permanently if reqTickers() never returns.
+            # Await the snapshot directly on the event loop via ib_insync's
+            # async API. wait_for can truly *cancel* a hung request — unlike a
+            # to_thread worker, which would leak as an un-killable zombie thread
+            # and starve every subsequent reconnect. The socket reader also stays
+            # pumped continuously, so 1100/1102 callbacks fire promptly.
             snap = await asyncio.wait_for(
-                asyncio.to_thread(get_snapshot),
+                get_snapshot(),
                 timeout=SNAPSHOT_TIMEOUT,
             )
             rows = get_all_injections()
