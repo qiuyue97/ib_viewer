@@ -205,13 +205,10 @@ IB Gateway 连 IB 用的是裸 socket（`*.ibllc.com` 的 4000/4001 端口）。
 （如家庭宽带 / 部分境内云主机）会封这些端口，表现为 2FA 能过、但卡在
 "Requesting startup parameters"。IB 官方**只支持 SOCKS 代理，不支持 HTTP 代理**。
 
-在 `.env` 里设 `IBGW_SOCKS_PROXY_HOST` 为 docker 宿主机上 SOCKS 代理的地址即可
-（如 mihomo 桥接网关 `172.17.0.1`），留空则直连、行为不变。原理见
-`ib-gateway/startscripts/10-socks-proxy.sh`（gnzsnz `START_SCRIPTS` 钩子，把
-`-DsocksProxyHost` 注入 IBC 的 `java_vm_options`）。
-
-> 注：`docker compose` 默认桥接网关 IP 每次重建网络可能变化。要固定，可在
-> `docker-compose.yml` 里给 `networks.default` 指定 `ipam.config.subnet`。
+在 `.env` 里设 `IBGW_SOCKS_PROXY_HOST`：填 `auto` 用 docker 宿主机 IP（代理跟着
+宿主机走，不怕网关 IP 变），或填具体 SOCKS 代理地址；留空则直连、行为不变。
+原理见 `ib-gateway/startscripts/10-socks-proxy.sh`（gnzsnz `START_SCRIPTS` 钩子，
+把 `-DsocksProxyHost` 注入 IBC 的 `java_vm_options`）。
 
 ## 注意事项
 
