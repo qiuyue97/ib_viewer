@@ -44,8 +44,8 @@ class ReturnMetrics(BaseModel):
 
 class PerfPoint(BaseModel):
     d: date
-    twr_index: float
-    pnl: float
+    ret_pct: float          # 累计收益率 %：盈亏 ÷ 累计投入（分母固定）
+    pnl: float              # 累计盈亏（所选币种）
     nav: float
     net_contributed: float
 
@@ -56,7 +56,7 @@ class PerfSummary(BaseModel):
     net_contributed: float
     pending_contributed: float
     pnl: float
-    cumulative_twr_pct: float
+    cumulative_return_pct: float
     as_of: date
 
 

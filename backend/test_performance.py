@@ -52,11 +52,11 @@ def test_empty_nav_returns_empty():
     assert r.summary is None
 
 
-def test_flat_nav_index_stays_100():
+def test_flat_nav_zero_return():
     rows = [_nr(2026, 4, 13, 14000, 100000, 7.142857),
             _nr(2026, 4, 14, 14000, 100000, 7.142857)]
     r = compute_performance(rows, [(date(2026, 4, 13), 100000.0)], "cny")
-    assert r.series[-1].twr_index == 100.0
+    assert r.series[-1].ret_pct == 0.0
     assert r.series[-1].pnl == 0.0
 
 
@@ -64,41 +64,58 @@ def test_ten_percent_gain():
     rows = [_nr(2026, 4, 13, 14000, 100000, 7.14),
             _nr(2026, 4, 20, 15400, 110000, 7.14)]
     r = compute_performance(rows, [(date(2026, 4, 13), 100000.0)], "cny")
-    assert r.series[-1].twr_index == 110.0
+    assert r.series[-1].ret_pct == 10.0          # (110000-100000)/100000
     assert r.series[-1].pnl == 10000.0
-    assert r.summary.cumulative_twr_pct == 10.0
+    assert r.summary.cumulative_return_pct == 10.0
 
 
-def test_fx_loss_shows_on_first_day():
+def test_return_matches_simple_formula_and_ties_to_pnl():
+    # 曲线终点 == 盈亏 ÷ 累计投入，和页面"总收益"口径完全一致
+    rows = [_nr(2026, 4, 13, 0, 100000, 7.0),
+            _nr(2026, 8, 28, 0, 304071.76, 6.72)]
+    inj = [(date(2026, 4, 13), 100000.0), (date(2026, 4, 30), 200000.0)]
+    # 4-30 不是 nav 日期 -> 生效日顺延到 8-28
+    r = compute_performance(rows, inj, "cny")
+    assert r.summary.net_contributed == 300000.0
+    assert r.summary.pnl == 4071.76
+    assert r.summary.cumulative_return_pct == round(4071.76 / 300000 * 100, 4)
+
+
+def test_fx_loss_shows_as_small_negative_first_day():
     rows = [_nr(2026, 4, 13, 14000, 99700, 7.121428)]
     r = compute_performance(rows, [(date(2026, 4, 13), 100000.0)], "cny")
-    assert r.series[-1].twr_index == 99.7
     assert r.series[-1].pnl == -300.0
+    assert r.series[-1].ret_pct == round(-300.0 / 100000 * 100, 4)   # -0.3
 
 
-def test_transfer_gap_flat_then_drop():
+def test_transfer_gap_flat_prefix():
     rows = [_nr(2026, 4, 13, 14000, 99700, 7.121428)]
     r = compute_performance(rows, [(date(2026, 4, 10), 100000.0)], "cny")
     assert [p.d for p in r.series[:3]] == [
         date(2026, 4, 10), date(2026, 4, 11), date(2026, 4, 12),
     ]
-    assert all(p.twr_index == 100.0 and p.net_contributed == 0.0 for p in r.series[:3])
+    assert all(p.ret_pct == 0.0 and p.net_contributed == 0.0 for p in r.series[:3])
     assert r.series[-1].d == date(2026, 4, 13)
-    assert r.series[-1].twr_index == 99.7
     assert r.summary.first_injection_date == date(2026, 4, 10)
     assert r.summary.first_effective_date == date(2026, 4, 13)
 
 
-def test_multi_injection_chain_unaffected_by_second_deposit():
+def test_no_step_on_second_deposit_day():
+    # 固定分母 -> 入金当天收益率曲线不跳台阶（pnl 连续）
     rows = [
-        _nr(2026, 4, 13, 14000, 100000, 7.14),
-        _nr(2026, 4, 20, 14700, 105000, 7.14),   # +5%
-        _nr(2026, 4, 30, 44700, 305000, 7.14),   # 2nd deposit 200k lands -> r=0
-        _nr(2026, 5, 5, 43359, 295850, 7.14),    # -3%
+        _nr(2026, 4, 13, 0, 100000, 7.14),
+        _nr(2026, 4, 29, 0, 100700, 7.14),   # +700 盈亏
+        _nr(2026, 4, 30, 0, 300700, 7.14),   # 2nd deposit 200k 落账，盈亏仍 +700
+        _nr(2026, 5, 5, 0, 300900, 7.14),
     ]
     inj = [(date(2026, 4, 13), 100000.0), (date(2026, 4, 30), 200000.0)]
     r = compute_performance(rows, inj, "cny")
-    assert r.series[-1].twr_index == round(100 * 1.05 * 0.97, 4)
+    by_d = {str(p.d): p for p in r.series}
+    assert by_d["2026-04-29"].pnl == 700.0
+    assert by_d["2026-04-30"].pnl == 700.0          # 盈亏连续，无跳变
+    # 收益率也连续：29 日和 30 日都用固定分母 300000
+    assert by_d["2026-04-29"].ret_pct == round(700 / 300000 * 100, 4)
+    assert by_d["2026-04-30"].ret_pct == round(700 / 300000 * 100, 4)
     assert r.series[-1].net_contributed == 300000.0
 
 
@@ -116,12 +133,15 @@ def test_withdrawal_reduces_net_contributed():
     inj = [(date(2026, 4, 13), 100000.0), (date(2026, 4, 20), -50000.0)]
     r = compute_performance(rows, inj, "cny")
     assert r.series[-1].net_contributed == 50000.0
-    assert r.series[-1].twr_index == 100.0
+    assert r.series[-1].pnl == 0.0
+    assert r.series[-1].ret_pct == 0.0
 
 
 def test_usd_currency_path():
     rows = [_nr(2026, 4, 13, 14000, 100000, 7.142857),
             _nr(2026, 4, 20, 15000, 108000, 7.2)]
     r = compute_performance(rows, [(date(2026, 4, 13), 100000.0)], "usd")
-    assert r.series[0].twr_index == 100.0
-    assert r.series[-1].twr_index == round(100 * 15000 / 14000, 4)
+    # 入金折 USD = 100000 / 7.142857 = 14000
+    assert r.series[0].ret_pct == 0.0
+    assert r.series[-1].pnl == round(15000 - 14000, 2)
+    assert r.series[-1].ret_pct == round(1000 / 14000 * 100, 4)

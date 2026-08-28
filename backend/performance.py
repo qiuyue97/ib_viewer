@@ -60,42 +60,33 @@ def compute_performance(
     first_inj_date = injections[0][0] if injections else None
     first_eff_date = min(cf_by_eff_cny) if cf_by_eff_cny else None
 
+    # 简单口径：收益率 = 盈亏 ÷ 累计投入。分母固定为"最终累计投入"，
+    # 这样入金当天不会出现台阶，曲线终点 = 页面上的总收益。
+    total_contributed = sum(cf_ccy.values())
+
     series: list[PerfPoint] = []
 
     # 资金在途：登记了但还没到 IB —— 补平点，曲线平着
     if first_inj_date is not None and first_inj_date < nav_dates[0]:
         dd = first_inj_date
         while dd < nav_dates[0]:
-            series.append(PerfPoint(d=dd, twr_index=100.0, pnl=0.0,
+            series.append(PerfPoint(d=dd, ret_pct=0.0, pnl=0.0,
                                     nav=0.0, net_contributed=0.0))
             dd += timedelta(days=1)
 
-    index = 100.0
     net_contributed = 0.0
-    prev_nav = 0.0
-    started = False
-
     for r in nav_rows:
         nav = nav_of(r)
-        cf = cf_ccy.get(r.d, 0.0)
-        net_contributed += cf
-
-        if not started:
-            index = 100.0 * (nav / cf) if cf > 0 else 100.0
-            started = True
-        else:
-            denom = prev_nav + cf
-            if denom > 0:
-                index *= nav / denom          # = index * (1 + r[d])
-
+        net_contributed += cf_ccy.get(r.d, 0.0)
+        pnl = nav - net_contributed
+        ret_pct = (pnl / total_contributed * 100.0) if total_contributed > 0 else 0.0
         series.append(PerfPoint(
             d=r.d,
-            twr_index=round(index, 4),
-            pnl=round(nav - net_contributed, 2),
+            ret_pct=round(ret_pct, 4),
+            pnl=round(pnl, 2),
             nav=round(nav, 2),
             net_contributed=round(net_contributed, 2),
         ))
-        prev_nav = nav
 
     pending_ccy = (pending_cny if currency == "cny"
                    else pending_cny / nav_rows[-1].usdcnh)
@@ -106,7 +97,7 @@ def compute_performance(
         net_contributed=round(net_contributed, 2),
         pending_contributed=round(pending_ccy, 2),
         pnl=last.pnl,
-        cumulative_twr_pct=round((last.twr_index / 100.0 - 1.0) * 100.0, 4),
+        cumulative_return_pct=round(last.ret_pct, 4),
         as_of=nav_rows[-1].d,
     )
     return PerformanceResult(currency=currency, series=series, summary=summary)

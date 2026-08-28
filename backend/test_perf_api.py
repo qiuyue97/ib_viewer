@@ -21,14 +21,15 @@ def seeded(tmp_path, monkeypatch):
 def test_performance_cny(seeded):
     r = seeded.performance("cny")
     assert r.currency == "cny"
-    assert r.series[-1].twr_index == 110.0
+    assert r.series[-1].ret_pct == 10.0          # (110000-100000)/100000
     assert r.summary.net_contributed == 100000.0
+    assert r.summary.cumulative_return_pct == 10.0
 
 
 def test_performance_usd(seeded):
     r = seeded.performance("usd")
     assert r.currency == "usd"
-    assert r.series[0].twr_index == 100.0
+    assert r.series[0].ret_pct == 0.0
 
 
 def test_performance_empty(tmp_path, monkeypatch):

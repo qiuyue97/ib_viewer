@@ -54,19 +54,55 @@ async def _broadcast(msg: str) -> None:
     _clients.difference_update(dead)
 
 
-def _persist_nav(snap) -> None:
-    """从快照 upsert 当天 NAV 行。任何失败只 warning，绝不影响主流程。"""
+NAV_CUTOFF_HOUR = 6   # 北京时间：美股收盘(约 04-05 点) + 缓冲，之后定格上一交易日
+
+
+def _target_nav_date(now):
+    """按 T-1 口径给出应写入的 nav_history 日期，或 None（未到 cutoff / 非交易日）。
+
+    - 北京时间当天 < NAV_CUTOFF_HOUR：上一交易日尚未收盘定格，回退一天
+    - 目标日不是 NYSE 交易日（周末或节假日）：往前找最近的交易日
+    """
+    from datetime import timedelta
+
+    from us_market_calendar import is_trading_day
+
+    target = now.date() - timedelta(days=1)
+    if now.hour < NAV_CUTOFF_HOUR:
+        target -= timedelta(days=1)
+    for _ in range(10):            # 最多回退 10 天找交易日（覆盖长假）
+        if is_trading_day(target):
+            # 落后超过 5 天（长时间停机）就不再用当前快照值去补旧日期，交给 Flex 回填
+            return target if (now.date() - target).days <= 5 else None
+        target -= timedelta(days=1)
+    return None
+
+
+def _persist_nav(snap, now=None) -> None:
+    """把"上一交易日"的净值定格进 nav_history（T-1 口径）。
+
+    每次刷新都调用，但一个交易日只写一次：该日已存在行则跳过、不再改动，
+    这样底部按天曲线不会被盘中实时值扰动。任何失败只 warning，不影响主流程。
+    """
     try:
         from datetime import datetime
         from zoneinfo import ZoneInfo
 
-        from database import upsert_nav
+        from database import get_nav_history, upsert_nav
+
+        now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+        target = _target_nav_date(now)
+        if target is None:
+            return
+
+        if any(r.d == target for r in get_nav_history()):
+            return  # 已定格，不覆盖
 
         rate = snap.usdcnh_rate
         nav_cny = snap.total_value_cny
-        nav_usd = nav_cny / rate if rate else 0.0
-        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-        upsert_nav(today, nav_usd, nav_cny, rate, "snapshot")
+        if not rate or not nav_cny or nav_cny <= 0:
+            return
+        upsert_nav(target, nav_cny / rate, nav_cny, rate, "snapshot")
     except Exception as exc:
         logger.warning("nav_history upsert failed: %s", exc)
 

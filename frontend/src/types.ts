@@ -41,7 +41,7 @@ export interface WsPayload {
 
 export interface PerfPoint {
   d: string
-  twr_index: number
+  ret_pct: number
   pnl: number
   nav: number
   net_contributed: number
@@ -53,7 +53,7 @@ export interface PerfSummary {
   net_contributed: number
   pending_contributed: number
   pnl: number
-  cumulative_twr_pct: number
+  cumulative_return_pct: number
   as_of: string
 }
 
