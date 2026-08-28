@@ -134,6 +134,27 @@ curl -X DELETE http://localhost:8100/api/capital/{id}
 - **持仓**：显示所有证券持仓，自动转换为人民币估值
 - **收益率**：基于历次资金注入计算总收益率
 
+## 收益曲线 / Flex 配置
+
+收益曲线的历史每日 NAV 来自 IB Flex Web Service，需一次性配置：
+
+1. IB Client Portal → Performance & Reports → Flex Queries → 新建 **Activity Flex Query**
+2. 勾选 **Equity Summary in Base** 段（逐日 NAV，`total` 列为本币美元净值）
+3. Period 选 **Custom Date Range**，覆盖开户至今（单次上限 365 天）
+4. Settings → Flex Web Service 生成 **token**
+5. 把 token 和 Query ID 填进 `.env`：
+   ```
+   FLEX_TOKEN=xxxx
+   FLEX_QUERY_ID=1234567
+   ```
+6. 部署后一次性回填（需 IB Gateway 在线）：
+   ```
+   docker compose exec ib-viewer python -m scripts.backfill_nav
+   ```
+
+之后刷新循环每天自动追加当天 NAV，无需再跑脚本。每日 USDCNH 由回填脚本经
+IB 历史数据接口（免费的 Forex MIDPOINT）获取。
+
 ## 注意事项
 
 1. **账户权限**：确保 IB 账户已开通 API 访问权限
