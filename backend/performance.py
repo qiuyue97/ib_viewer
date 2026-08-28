@@ -14,24 +14,60 @@ class NavRow(NamedTuple):
     usdcnh: float
 
 
-def _resolve_cashflows(
-    injections: list[tuple[date, float]],
-    nav_dates: list[date],
-) -> tuple[dict[date, float], float]:
-    """每笔入金落到"生效日 = 首个 ≥ injected_on 的 nav 日期"。
+_MATCH_TOL = 0.5      # 生效日检测的相对误差阈值
 
-    injected_on 晚于最后一个 nav 日期 → 计入 pending，不进 dict。
-    nav_dates 须升序。返回 (cf_by_effective_date_cny, pending_total_cny)。
+
+def _resolve_cashflows(
+    injections: list[tuple[date, float]],   # (injected_on, amount_cny) 升序；负=出金
+    nav_rows: list[NavRow],                  # 升序
+) -> tuple[dict[date, float], float]:
+    """每笔入金落到"资金实际到 IB 的那天"——从 NAV 跳变检测。
+
+    对第 i 笔入金，在 `[injected_on_i, injected_on_{i+1})` 这段 nav 日期里，
+    找单日 `nav_usd` 增幅最接近 `amount_cny_i / usdcnh` 的那天作生效日
+    （出金则找对应的负跳变）。最接近的匹配相对误差仍 > `_MATCH_TOL`
+    → 视为尚未到账，计入 pending。`injected_on` 晚于全部 nav 日期 → pending。
+
+    返回 `(cf_by_effective_date_cny, pending_total_cny)`。
     """
     cf: dict[date, float] = {}
+    if not nav_rows:
+        return cf, sum(a for _, a in injections)
+
+    dates = [r.d for r in nav_rows]
+    idx = {d: i for i, d in enumerate(dates)}
+    nav_usd = {r.d: r.nav_usd for r in nav_rows}
+    rate = {r.d: r.usdcnh for r in nav_rows}
+    last_nav = dates[-1]
     pending = 0.0
-    last = nav_dates[-1] if nav_dates else None
-    for inj_date, amount in injections:
-        if last is None or inj_date > last:
+
+    for i, (inj_date, amount) in enumerate(injections):
+        if inj_date > last_nav:
             pending += amount
             continue
-        eff = next(d for d in nav_dates if d >= inj_date)
-        cf[eff] = cf.get(eff, 0.0) + amount
+
+        hi = injections[i + 1][0] if i + 1 < len(injections) else None
+        cand = [d for d in dates if d >= inj_date and (hi is None or d < hi)]
+        if not cand:
+            cand = [d for d in dates if d >= inj_date]
+
+        best_d, best_err = None, float("inf")
+        for d in cand:
+            j = idx[d]
+            prev_nav = nav_usd[dates[j - 1]] if j > 0 else 0.0
+            jump = nav_usd[d] - prev_nav
+            expected = amount / rate[d]           # 带符号
+            if expected == 0:
+                continue
+            err = abs(jump - expected) / abs(expected)
+            if err < best_err:
+                best_err, best_d = err, d
+
+        if best_d is not None and best_err <= _MATCH_TOL:
+            cf[best_d] = cf.get(best_d, 0.0) + amount
+        else:
+            pending += amount
+
     return cf, pending
 
 
@@ -47,7 +83,7 @@ def compute_performance(
     nav_dates = [r.d for r in nav_rows]
     rate_by_date = {r.d: r.usdcnh for r in nav_rows}
 
-    cf_by_eff_cny, pending_cny = _resolve_cashflows(injections, nav_dates)
+    cf_by_eff_cny, pending_cny = _resolve_cashflows(injections, nav_rows)
 
     def nav_of(r: NavRow) -> float:
         return r.nav_cny if currency == "cny" else r.nav_usd

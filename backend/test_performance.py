@@ -2,41 +2,64 @@ from datetime import date
 
 from performance import _resolve_cashflows, compute_performance, NavRow
 
-NAV = [date(2026, 4, 13), date(2026, 4, 14), date(2026, 4, 30), date(2026, 5, 4)]
+
+def _rows(*triples):
+    """triples: (y, m, d, nav_usd)。汇率固定 7.0，nav_cny = nav_usd * 7。"""
+    return [NavRow(date(y, m, dd), nu, nu * 7.0, 7.0) for (y, m, dd, nu) in triples]
 
 
-def test_exact_date_match():
-    cf, pending = _resolve_cashflows([(date(2026, 4, 30), 200000.0)], NAV)
-    assert cf == {date(2026, 4, 30): 200000.0}
+def test_first_deposit_arrival_is_first_nav_row():
+    # parser 已丢弃 total<=0 行 -> 首个 nav 行就是到账日；跳变从 0 起
+    rows = _rows((2026, 4, 10, 14286.0), (2026, 4, 13, 14280.0), (2026, 4, 20, 14295.0))
+    cf, pending = _resolve_cashflows([(date(2026, 4, 10), 100000.0)], rows)
+    assert cf == {date(2026, 4, 10): 100000.0}   # 14286 ≈ 100000/7
     assert pending == 0.0
 
 
-def test_shift_forward_to_next_nav_date():
-    cf, pending = _resolve_cashflows([(date(2026, 4, 10), 100000.0)], NAV)
-    assert cf == {date(2026, 4, 13): 100000.0}
+def test_second_deposit_detected_at_actual_arrival_not_registered_date():
+    rows = _rows(
+        (2026, 4, 10, 14286.0),   # dep1 到账
+        (2026, 4, 29, 14300.0),   # 平
+        (2026, 4, 30, 14310.0),   # dep2 登记日 —— 但没有跳变
+        (2026, 5, 1, 42900.0),    # +28590 ≈ 200000/7 -> 真实到账
+        (2026, 5, 4, 42920.0),
+    )
+    inj = [(date(2026, 4, 10), 100000.0), (date(2026, 4, 30), 200000.0)]
+    cf, pending = _resolve_cashflows(inj, rows)
+    assert cf == {date(2026, 4, 10): 100000.0, date(2026, 5, 1): 200000.0}
     assert pending == 0.0
 
 
-def test_injection_after_last_nav_is_pending():
-    cf, pending = _resolve_cashflows([(date(2026, 6, 1), 50000.0)], NAV)
+def test_deposit_not_yet_arrived_is_pending():
+    rows = _rows((2026, 4, 10, 14286.0), (2026, 4, 20, 14300.0), (2026, 4, 25, 14310.0))
+    inj = [(date(2026, 4, 10), 100000.0), (date(2026, 4, 24), 200000.0)]
+    cf, pending = _resolve_cashflows(inj, rows)
+    assert cf == {date(2026, 4, 10): 100000.0}
+    assert pending == 200000.0     # 序列里没有 ≈200000/7 的跳变
+
+
+def test_injection_after_all_nav_dates_is_pending():
+    rows = _rows((2026, 4, 10, 14286.0), (2026, 4, 20, 14300.0))
+    cf, pending = _resolve_cashflows([(date(2026, 6, 1), 50000.0)], rows)
     assert cf == {}
     assert pending == 50000.0
 
 
-def test_two_injections_same_effective_date():
-    cf, _ = _resolve_cashflows(
-        [(date(2026, 4, 11), 100000.0), (date(2026, 4, 12), 20000.0)], NAV
+def test_withdrawal_detected_as_negative_jump():
+    rows = _rows(
+        (2026, 4, 10, 28572.0),   # 约 200000/7
+        (2026, 4, 20, 28580.0),
+        (2026, 4, 21, 14290.0),   # -14290 ≈ -100000/7 -> 出金到账
+        (2026, 4, 24, 14295.0),
     )
-    assert cf == {date(2026, 4, 13): 120000.0}
-
-
-def test_withdrawal_negative_amount():
-    cf, pending = _resolve_cashflows([(date(2026, 4, 14), -30000.0)], NAV)
-    assert cf == {date(2026, 4, 14): -30000.0}
+    inj = [(date(2026, 4, 10), 200000.0), (date(2026, 4, 20), -100000.0)]
+    cf, pending = _resolve_cashflows(inj, rows)
+    assert cf[date(2026, 4, 10)] == 200000.0
+    assert cf[date(2026, 4, 21)] == -100000.0
     assert pending == 0.0
 
 
-def test_empty_nav_dates_all_pending():
+def test_empty_nav_all_pending():
     cf, pending = _resolve_cashflows([(date(2026, 4, 10), 100000.0)], [])
     assert cf == {}
     assert pending == 100000.0
@@ -71,10 +94,10 @@ def test_ten_percent_gain():
 
 def test_return_matches_simple_formula_and_ties_to_pnl():
     # 曲线终点 == 盈亏 ÷ 累计投入，和页面"总收益"口径完全一致
-    rows = [_nr(2026, 4, 13, 0, 100000, 7.0),
-            _nr(2026, 8, 28, 0, 304071.76, 6.72)]
+    rows = [_nr(2026, 4, 13, 100000 / 7.0, 100000, 7.0),
+            _nr(2026, 8, 28, 304071.76 / 6.72, 304071.76, 6.72)]
     inj = [(date(2026, 4, 13), 100000.0), (date(2026, 4, 30), 200000.0)]
-    # 4-30 不是 nav 日期 -> 生效日顺延到 8-28
+    # 4-30 无 nav 行 + 8-28 的跳变含 dep2 -> dep2 生效日落在 8-28
     r = compute_performance(rows, inj, "cny")
     assert r.summary.net_contributed == 300000.0
     assert r.summary.pnl == 4071.76
@@ -103,10 +126,10 @@ def test_transfer_gap_flat_prefix():
 def test_no_step_on_second_deposit_day():
     # 固定分母 -> 入金当天收益率曲线不跳台阶（pnl 连续）
     rows = [
-        _nr(2026, 4, 13, 0, 100000, 7.14),
-        _nr(2026, 4, 29, 0, 100700, 7.14),   # +700 盈亏
-        _nr(2026, 4, 30, 0, 300700, 7.14),   # 2nd deposit 200k 落账，盈亏仍 +700
-        _nr(2026, 5, 5, 0, 300900, 7.14),
+        _nr(2026, 4, 13, 100000 / 7.14, 100000, 7.14),
+        _nr(2026, 4, 29, 100700 / 7.14, 100700, 7.14),   # +700 盈亏
+        _nr(2026, 4, 30, 300700 / 7.14, 300700, 7.14),   # 2nd deposit 200k 落账，盈亏仍 +700
+        _nr(2026, 5, 5, 300900 / 7.14, 300900, 7.14),
     ]
     inj = [(date(2026, 4, 13), 100000.0), (date(2026, 4, 30), 200000.0)]
     r = compute_performance(rows, inj, "cny")

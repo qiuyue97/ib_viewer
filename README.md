@@ -153,21 +153,26 @@ curl "http://localhost:8100/api/performance?currency=cny"
 收益曲线的历史每日 NAV 来自 IB Flex Web Service，需一次性配置：
 
 1. IB Client Portal → Performance & Reports → Flex Queries → 新建 **Activity Flex Query**
-2. 勾选 **Equity Summary in Base** 段（逐日 NAV，`total` 列为本币美元净值）
-3. Period 选 **Custom Date Range**，覆盖开户至今（单次上限 365 天）
-4. Settings → Flex Web Service 生成 **token**
-5. 把 token 和 Query ID 填进 `.env`：
+2. Sections 勾 **Net Asset Value (NAV) in Base**（逐日净值，XML 里是
+   `<EquitySummaryByReportDateInBase reportDate total>`，`total` = 本币美元净值）
+3. **Breakout by Day? = No**（选 Yes 会把报表撑大 ~15 倍，IB 生成时容易返回
+   "1001 请稍后再试"；解析器两种都能吃）
+4. **Include Currency Rates? = Yes**（脚本从里面取每日 CNH→USD 汇率）
+5. Period 选 **Year to Date** 或 Custom Date Range 覆盖开户至今（单次上限 365 天）
+6. Date Format 保持 `yyyyMMdd`；Format = `XML`
+7. Settings → Flex Web Service 生成 **token**（有效期约 1 年）
+8. 把 token 和 Query ID 填进 `.env`：
    ```
    FLEX_TOKEN=xxxx
    FLEX_QUERY_ID=1234567
    ```
-6. 部署后一次性回填（需 IB Gateway 在线）：
+9. 部署后一次性回填（**只需外网访问 IB Flex，不需要 IB Gateway**）：
    ```
    docker compose exec ib-viewer python -m scripts.backfill_nav
    ```
 
-之后刷新循环自动续写，无需再跑脚本。每日 USDCNH 由回填脚本经
-IB 历史数据接口（免费的 Forex MIDPOINT）获取。
+回填全部来自 Flex（NAV + CNH 汇率一起取）。之后刷新循环按 T-1 口径自动续写，无需再跑脚本。
+`backfill_nav` 幂等，可反复运行（`flex` 行覆盖同日 `snapshot` 行）。
 
 ### 每日采集口径（T-1）
 

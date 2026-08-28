@@ -35,32 +35,86 @@ def _parse_send_response(xml_text: str) -> tuple[str, str]:
     return ref, url
 
 
-def _parse_statement_xml(xml_text: str) -> list[tuple[date, float]]:
+def _ymd(raw: str) -> date:
+    return datetime.strptime(raw, "%Y%m%d").date()
+
+
+def _parse_statement_xml(xml_text: str) -> list[tuple[date, float, float]]:
+    """返回 `[(reportDate, nav_usd, usdcnh), ...]` 升序。
+
+    - 按 `reportDate` 去重（`Breakout by Day` 会让每个日期出现多次，值相同）
+    - 跳过 `total <= 0`（开户到首次入金之间的空账户日）
+    - `usdcnh` 取自 Flex 自带的 CNH→USD 汇率：`usdcnh = 1 / rate`，与 NAV 同日期
+    - 错误信封 / 未就绪 → `FlexError`
+    """
     root = ET.fromstring(xml_text)
     if root.tag == "FlexStatementResponse":
         code = root.findtext("ErrorCode") or "?"
         msg = root.findtext("ErrorMessage") or "statement not ready"
         raise FlexError(f"Flex statement not ready [{code}]: {msg}")
 
-    out: list[tuple[date, float]] = []
+    nav_by_date: dict[date, float] = {}
     for el in root.iter("EquitySummaryByReportDateInBase"):
-        raw = el.get("reportDate", "")
-        total = el.get("total")
+        raw, total = el.get("reportDate", ""), el.get("total")
         if not raw or total is None:
             continue
-        out.append((datetime.strptime(raw, "%Y%m%d").date(), float(total)))
-    out.sort()
-    return out
+        try:
+            v = float(total)
+        except ValueError:
+            continue
+        if v > 0:
+            nav_by_date[_ymd(raw)] = v
+
+    rate_by_date: dict[date, float] = {}
+    for el in root.iter("ConversionRate"):
+        if el.get("fromCurrency") != "CNH" or el.get("toCurrency") != "USD":
+            continue
+        raw, rate = el.get("reportDate", ""), el.get("rate")
+        if not raw or not rate:
+            continue
+        try:
+            f = float(rate)
+        except ValueError:
+            continue
+        if f > 0:
+            rate_by_date[_ymd(raw)] = 1.0 / f
+
+    if nav_by_date and not rate_by_date:
+        raise FlexError(
+            "Flex 返回了 NAV 但没有 CNH 汇率——请在 Flex Query 里把 "
+            "'Include Currency Rates?' 设为 Yes 后重新生成"
+        )
+
+    return [
+        (d, nav, rate_by_date[d])
+        for d, nav in sorted(nav_by_date.items())
+        if d in rate_by_date
+    ]
+
+
+def _send_request(token: str, query_id: str,
+                  attempts: int = 5, wait: float = 20.0) -> tuple[str, str]:
+    """SendRequest，对"生成中/请稍后"这类临时错误（如 1001）退避重试。"""
+    last: FlexError | None = None
+    for _ in range(attempts):
+        try:
+            return _parse_send_response(
+                _http_get(f"{_SEND_URL}?t={token}&q={query_id}&v=3"))
+        except FlexError as e:
+            last = e
+            if "1001" not in str(e) and "try again" not in str(e).lower():
+                raise                      # 非临时错误直接抛（token 过期 / query 错等）
+            time.sleep(wait)
+    raise last or FlexError("Flex SendRequest 一直未成功")
 
 
 def fetch_nav_history(token: str | None = None, query_id: str | None = None,
                       poll_attempts: int = 6, poll_wait: float = 5.0
-                      ) -> list[tuple[date, float]]:
+                      ) -> list[tuple[date, float, float]]:
     token = token or os.environ["FLEX_TOKEN"]
     query_id = query_id or os.environ["FLEX_QUERY_ID"]
 
-    ref, url = _parse_send_response(
-        _http_get(f"{_SEND_URL}?t={token}&q={query_id}&v=3"))
+    ref, url = _send_request(token, query_id)
 
     last_err: FlexError | None = None
     for _ in range(poll_attempts):

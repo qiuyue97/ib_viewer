@@ -3,6 +3,23 @@
 **日期**: 2026-08-28
 **状态**: ✅ 已实现（feat/performance-tracking）
 
+## v3 修订（真实 Flex 数据验证后，2026-08-28）
+
+拿真实 Flex 数据跑通后又改了三处（**优先级高于 v2 和下文**）：
+
+1. **生效日改为 NAV 跳变检测**。真实数据里第二笔 20 万登记 4-30、实际 5-1 才到账，
+   旧的"首个 ≥ 登记日的 nav 日期"会在 4-30 砸出 −66% 假坑。改为：对第 i 笔入金，
+   在 `[injected_on_i, injected_on_{i+1})` 的 nav 日期里，找单日 `nav_usd` 跳变最接近
+   `amount_cny / usdcnh` 的那天（相对误差 ≤ `_MATCH_TOL`=0.5），否则 pending。
+   `_resolve_cashflows` 签名由 `(injections, nav_dates)` 改为 `(injections, nav_rows)`。
+2. **USDCNH 改从 Flex 自带的 CNH→USD 汇率取**（`usdcnh = 1 / rate`，与 NAV 同日期）。
+   `backfill_nav.py` 因此**不再需要 IB Gateway**，变成纯 HTTP 同步脚本，删掉 `_usdcnh_by_date`。
+3. **`_parse_statement_xml` 加固**：按 `reportDate` 去重（Breakout by Day 会重复）、
+   跳过 `total<=0`（空账户日）、解析 `<ConversionRate fromCurrency="CNH">`。
+   返回 `list[(date, nav_usd, usdcnh)]`。有 NAV 无 CNH 汇率 → FlexError 提示开
+   "Include Currency Rates"。SendRequest 对 `1001`（生成中）退避重试。
+   Flex Query 段选正式名是 **"Net Asset Value (NAV) in Base"**，建议 Breakout by Day = No。
+
 ## v2 修订（实现期间，2026-08-28）
 
 预览后按用户反馈调整了三点，**下文中凡与本节冲突处以本节为准**：
