@@ -170,35 +170,53 @@ def compute_performance(
 
 计算规则：
 
+- **入金"生效日"= 资金实际到 IB 的日子**（不是登记日）。
+  登记的 `injected_on` 只是打款日，资金周转到 IB 可能晚几天。取
+  `effective_date = min{ d ∈ nav_history 的日期 : d ≥ injected_on }`
+  作为该笔入金真正进入计算的日子。所有 `CF` / 净入金 / TWR 都以 `effective_date` 为准。
+  - 登记了但 `nav_history` 还没覆盖到（资金在途 / Flex 未更新）的入金 → **pending**，
+    在曲线上完全不出现，直到 `nav_history` 前进到它的日期之后才纳入。
+  - 打款日与生效日之间那段（资金在途）：曲线**平着**——`twr_index = 100`、`pnl = 0`、
+    `net_contributed = 0`。若这段没有任何 `nav_history` 行（账户此前为空），
+    则从最早登记入金日到首个 `nav_history` 日之间补合成的平点。
 - **币种归一**：
-  - `cny`：`nav = nav_cny`；入金金额按原值（本就是 CNY）。
-  - `usd`：`nav = nav_usd`；每笔入金按其 `injected_on` 当日（`nav_history` 中最近 ≤ 该日的）`usdcnh` 折成 USD；
-    若入金日早于 `nav_history` 首行，则用首行的 `usdcnh`。
-- **每日外部现金流** `CF[d]`：`injected_on == d` 的入金之和（出金为负），无则 0。
-- **净入金序列** `net_contributed[d]`：`CF` 的逐日累计。
-- **盈亏序列** `pnl[d] = nav[d] − net_contributed[d]`。
-- **TWR 指数序列**（入金按**当日开盘可投入**处理，start-of-day 约定）：
-  - 第一条有 NAV 的日期 `t0`：`index[t0] = 100`（首日无前值，收益未定义，锚定 100）。
+  - `cny`：`nav = nav_cny`；入金金额按登记的名义 CNY 值。
+  - `usd`：`nav = nav_usd`；每笔入金按其 **`effective_date`** 当日的 `usdcnh` 折成名义 USD 值。
+- **每日外部现金流** `CF[d]`：`effective_date == d` 的入金名义额之和（出金为负），无则 0。
+  **一律用登记的名义额**，不用"换汇后实际到账值"——换汇损耗因此自然落进当日收益（见下）。
+- **净入金序列** `net_contributed[d]`：`CF` 的逐日累计（只含已生效的）。
+- **盈亏序列** `pnl[d] = nav[d] − net_contributed[d]`。首个生效日即为负（= 该笔换汇损耗），
+  之后每个生效日再各自下一个台阶。
+- **TWR 指数序列**（入金按 start-of-day、当日开盘可投入处理）：
+  - 首个生效日 `t0`（`nav[t0-1]` 视为 0）：
+    ```
+    r[t0]     = nav[t0] / CF[t0] - 1        // CF[t0] = 名义入金额；nav[t0] = 换汇后真实 NAV
+    index[t0] = 100 * (1 + r[t0])            // 换汇损耗 → 首日 index < 100
+    ```
   - 其后每日：
     ```
     denom = nav[d-1] + CF[d]
-    r[d]  = nav[d] / denom - 1          若 denom > 0
-    index[d] = index[d-1] * (1 + r[d])
+    r[d]  = nav[d] / denom - 1               若 denom > 0
+    index[d] = index[d-1] * (1 + r[d])       // 有 CF[d] 时，该笔换汇损耗落在当日
     ```
+  - 资金在途的平点：`CF[d] = 0` 且 `nav` 无变化 → `r[d] = 0`，`index` 持平。
   - 边界：`denom <= 0`（理论上不会出现）→ `index[d] = index[d-1]`，并把 `nav[d]` 作为新分段起点。
 - **输出**：
   ```json
   {
     "currency": "cny",
     "series": [
-      {"d": "2026-04-10", "twr_index": 100.0, "pnl": 0.0, "nav": 100000.0, "net_contributed": 100000.0},
+      {"d": "2026-04-10", "twr_index": 100.0, "pnl": 0.0, "nav": 0.0, "net_contributed": 0.0},
+      {"d": "2026-04-13", "twr_index": 99.7,  "pnl": -300.0, "nav": 99700.0, "net_contributed": 100000.0},
       ...
     ],
     "summary": {
-      "first_injection_date": "2026-04-10",
-      "net_contributed": 300000.0,
+      "first_injection_date": "2026-04-10",      // 登记日
+      "first_effective_date": "2026-04-13",      // 资金实际到 IB
+      "net_contributed": 300000.0,               // 已生效的名义入金
+      "pending_contributed": 0.0,                // 登记了但尚未到 IB
       "pnl": 12345.67,
-      "cumulative_twr_pct": 4.11,      // index[-1] / 100 - 1
+      "cumulative_twr_pct": 4.11,                // index[-1] / 100 - 1
       "as_of": "2026-08-28"
     }
   }
@@ -250,7 +268,8 @@ except Exception as exc:
   - 控件：`[CNY | USD]` 段选、`[归一化收益率 | 累计盈亏]` 段选。
   - Recharts `<LineChart>`：X 轴 = 日期，Y = `twr_index`（默认）或 `pnl`。
     指数视图画一条 `y=100` 参考线。Tooltip 显示日期 + 当前值（+ nav + 净入金）。
-  - 图上方指标条：首次入金日 · 净入金 · 至今收益(¥/$) · 累计收益率。
+  - 图上方指标条：首次入金日 · 净入金 · 至今收益(¥/$) · 累计收益率；
+    `summary.pending_contributed > 0` 时加一行"在途入金 ¥X（尚未到 IB）"提示。
 - **`components/CapitalList.tsx`**（新增）：只读表（日期 / 金额 / 备注），拉现有 `GET /api/capital`，挂载时取一次。
 - `App.tsx`：在现有 `<Returns/>` 下依次渲染 `<PerformanceChart/>`、`<CapitalList/>`。
 - **至今收益(¥)**：给 `Returns.tsx` 加一行 `当前总值 − 累计投入`（数据已在 `metrics`）。
@@ -260,9 +279,25 @@ except Exception as exc:
 
 #### TWR 现金流时点约定
 
-统一采用 **start-of-day**：入金视为 `injected_on` 当天开盘即可投入，
+统一采用 **start-of-day**：入金视为其 `effective_date` 当天开盘即可投入，
 分段收益 `r[d] = nav[d] / (nav[d-1] + CF[d]) - 1`。
 Flex 的 `endingValue` 是含当日入金的 EOD NAV，与该约定一致。
+
+#### 换汇损耗与入金日期差（方案 A）
+
+用户在 `capital_injections` 登记的是**名义 CNH 金额**和**打款日**。两处与现实有差：
+
+1. **换汇损耗**：CNH 到 IB 换成 USD 后，实际到账价值略低于名义额。
+   计算里现金流**一律用登记的名义额**，`nav` 用 Flex 的真实 `endingValue`，
+   差额自然表现为**生效日当天的一笔负收益**（`r = 真实nav / 名义额 - 1 < 0`），
+   按**生效日当日汇率**体现。每笔入金的换汇损耗落在各自的生效日。
+   这与现有 naïve/XIRR 口径一致（都把这块算进亏损），用户已确认接受。
+2. **日期差**：打款日 ≠ 资金到 IB 日。以 `effective_date = 首个 ≥ 登记日的 nav_history 日期`
+   为准；资金在途那几天曲线**平着**（`index=100`、`pnl=0`、`net_contributed=0`），
+   到 IB 当天才计损耗。
+3. **方案 A 的取舍**：不要求用户额外录入"实际到账值 / 实际到账日"，
+   全部由 `nav_history` 推断。实现最简单，代价是损耗落点取决于 Flex 何时反映资金
+   （通常即到账日；若 CNH 先趴几天再换汇，则落在换汇日）。
 
 #### 币种
 
@@ -272,7 +307,9 @@ CNY/USD 只是 `compute_performance` 的入参与前端一个开关，不需要�
 #### 数据完整性依赖
 
 不从 Flex 拉出入金明细，`capital_injections` 是**唯一**现金流来源。
-漏记 / 记错日期的转账，会在 TWR 曲线上表现为当天一个假的收益跳变。
+- 漏记 / 记错**金额**的转账 → TWR 曲线在生效日出现一个假的收益跳变。
+- 记错**日期**：只要落在真实到账日附近，`effective_date` 对齐后影响很小；
+  差得远（比如晚记一个月）会把这期间的市场波动错算成"入金前平点"。
 v1 接受此风险；后续可加 Flex 现金流对账作为校验层（见"后续考虑"）。
 
 #### 错误处理
@@ -318,10 +355,17 @@ v1 接受此风险；后续可加 Flex 现金流对账作为校验层（见"后�
 - **多笔入金链式**：入金 100k → +5% → 二次入金 200k → −3%
   → `twr_index` 末值 = 100 × 1.05 × 0.97，**不受二次入金金额/时点影响**；
   `pnl` 反映两笔资金的综合结果
+- **换汇损耗**：登记名义额 100k，生效日真实 `nav` = 99.7k
+  → `twr_index` 首日 = 99.7，`pnl` 首日 = −300；后续市场收益在此基础上连乘
+- **入金日期差 / 资金在途**：登记日 4-10，`nav_history` 首行 4-13
+  → 4-10~4-12 为平点（`index=100`、`pnl=0`、`net_contributed=0`），
+  4-13 才计入 `CF` 和换汇损耗
+- **pending 入金**：登记日晚于 `nav_history` 最后一行
+  → 不进 `series`，计入 `summary.pending_contributed`，`net_contributed` 不含它
 - 出金（负入金）正确处理
-- CNY vs USD 两条路径，且区间内 `usdcnh` 有变动 → 两条曲线不同且各自自洽
+- CNY vs USD 两条路径，且区间内 `usdcnh` 有变动 → 两条曲线不同且各自自洽；
+  USD 口径下入金按 `effective_date` 当日 `usdcnh` 折算
 - 空 `nav_history` → 空序列、`summary=None`
-- `nav_history` 起始日晚于首次入金日 → 从首个有 NAV 的日期锚定 100
 
 #### 解析测试
 - `flex_client.py`：用一份保存的样例 Flex XML fixture 做解析断言，**不联网**
@@ -331,7 +375,8 @@ v1 接受此风险；后续可加 Flex 现金流对账作为校验层（见"后�
 - 手动验证：`npm run build` 通过 + 页面目视（曲线渲染、两个切换、tooltip、空状态）
 
 #### 集成验证点
-- `python -m scripts.backfill_nav` 后 `nav_history` 行数 = 交易日数量级，日期范围 `2026-04-10 → 今天`
+- `python -m scripts.backfill_nav` 后 `nav_history` 行数 = 交易日数量级，
+  日期范围 `首个有 NAV 的日期（≈ 资金实际到账）→ 今天`
 - `GET /api/performance?currency=cny` 与 `?currency=usd` 返回结构正确、`series` 单调按日期
 - 刷新循环运行一轮后，`nav_history` 出现当天 `source='snapshot'` 行
 
@@ -359,9 +404,10 @@ v1 接受此风险；后续可加 Flex 现金流对账作为校验层（见"后�
 1. **功能正确性**
    - 页面展示：入金金额/时间只读列表、至今收益(¥)、收益曲线（TWR 主 / 盈亏切换、CNY/USD 切换）
    - TWR 曲线不因入金时点/金额跳台阶；多笔入金链式连乘正确
+   - 换汇损耗体现为生效日当天的负收益（方案 A）；打款日到到账日之间曲线平着
    - 现有"年化收益率""总收益率"行为完全不变
 2. **数据链路**
-   - 一次性 Flex 回填得到 `2026-04-10 → 今天` 的每日 NAV
+   - 一次性 Flex 回填得到 `首个到账日 → 今天` 的每日 NAV
    - 刷新循环每日自动追加当天 NAV，一天一行
 3. **系统稳定性**
    - NAV 落库失败不影响 WebSocket 推送
