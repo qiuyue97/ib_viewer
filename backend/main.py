@@ -20,7 +20,7 @@ logging.basicConfig(
 
 from database import init_db
 from cache import refresh_loop
-from routers import account, capital, ws
+from routers import account, capital, ws, performance
 
 FRONTEND_DIST = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -43,6 +43,7 @@ app.add_middleware(
 
 app.include_router(account.router, prefix="/api")
 app.include_router(capital.router, prefix="/api")
+app.include_router(performance.router, prefix="/api")
 app.include_router(ws.router)
 
 if FRONTEND_DIST.exists():
