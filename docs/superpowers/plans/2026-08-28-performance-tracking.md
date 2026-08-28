@@ -1493,4 +1493,18 @@ git commit -m "feat(ui): mount PerformanceChart + read-only CapitalList + 至今
 - **Task 依赖顺序**：1 → 2 → 3 → 4，5 → 6，7 依赖 1，8 → 9。可并行分支：{1,2,3,4,7} 与 {5,6} 独立；前端 {8,9} 依赖 4 的接口契约（非代码）。
 - **每个后端 Task 结束**跑该 Task 的测试文件；Task 7 Step 5 跑一次后端全量回归。
 - **前端无自动化测试**，验收靠 `npm run build` + Task 9 Step 5 的人工目视清单。
-- ib_insync 未装不影响 Task 1–5、7–9 及 Task 6 的单测；只有实跑 `python -m scripts.backfill_nav` 需要 `pip install ib_insync`（或在容器内跑）。
+- ib_insync 未装不影响 Task 1–5、7–9 及 Task 6 的单测。
+- **需要真实 IB 数据时**（Task 6 实跑、探索 Flex/USDCNH 返回结构、Task 9 目视）：
+  不在本地起 IB Gateway，而是 SSH 到服务器再 `docker exec` 进 app 容器跑 Python
+  —— 该容器已装 ib_insync、共享 ib-gateway 网络（`127.0.0.1:4001` 直连）：
+  ```
+  ssh -i D:\wlh\code\ali-main.pem root@47.116.45.108
+  # 一次性探索：
+  docker exec -it ib_viewer-ib-viewer-1 python -c "..."
+  # 部署新代码后正式回填：
+  cd /root/ib_viewer && docker compose up -d --build \
+    && docker compose exec ib-viewer python -m scripts.backfill_nav
+  ```
+  注意容器代码是 build 时 `COPY` 进去的，新增的 `scripts/backfill_nav.py`
+  要 `--build` 重新部署后才在容器里。Flex 的 `fetch_nav_history` 只是对 IB 公网
+  Flex 端点的 HTTPS 调用，配好 `.env` 后本地也能直接跑，不依赖 Gateway。
