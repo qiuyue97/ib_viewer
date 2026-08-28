@@ -36,3 +36,18 @@ def test_backfill_empty_flex_is_noop(db, monkeypatch):
     monkeypatch.setattr(bf, "fetch_nav_history", lambda: [])
     bf.main()
     assert db.get_nav_history() == []
+
+
+def test_backfill_from_xml_file(db, tmp_path):
+    from test_flex_client import STATEMENT
+    xml = tmp_path / "flex.xml"
+    xml.write_text(STATEMENT, encoding="utf-8")
+
+    import scripts.backfill_nav as bf
+    importlib.reload(bf)
+    bf.main(str(xml))
+
+    rows = db.get_nav_history()
+    assert [r.d for r in rows] == [date(2026, 4, 13)]   # STATEMENT: 去重+丢零后一行
+    assert rows[0].usdcnh == 8.0                        # 1 / 0.125
+    assert rows[0].source == "flex"

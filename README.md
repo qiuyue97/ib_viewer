@@ -166,12 +166,25 @@ curl "http://localhost:8100/api/performance?currency=cny"
    FLEX_TOKEN=xxxx
    FLEX_QUERY_ID=1234567
    ```
-9. 部署后一次性回填（**只需外网访问 IB Flex，不需要 IB Gateway**）：
+9. 部署后一次性回填（**只需能访问 `gdcdyn.interactivebrokers.com`，不需要 IB Gateway**）：
    ```
    docker compose exec ib-viewer python -m scripts.backfill_nav
    ```
 
-回填全部来自 Flex（NAV + CNH 汇率一起取）。之后刷新循环按 T-1 口径自动续写，无需再跑脚本。
+**若服务器访问不了 IB Flex 域名**（部分境内云主机会超时，IB Gateway 本身不受影响）：
+在能访问的机器上拉到 Flex XML，再喂给脚本 ——
+
+```bash
+# 有 Flex 访问的机器（如本地）：
+TOKEN=xxx; QID=1234567
+REF=$(curl -s "https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.SendRequest?t=$TOKEN&q=$QID&v=3" | grep -oE '<ReferenceCode>[0-9]+' | grep -oE '[0-9]+')
+curl -s "https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.GetStatement?t=$TOKEN&q=$REF&v=3" -o flex.xml
+scp flex.xml root@SERVER:/root/ib_viewer/data/flex.xml
+# 服务器（data/ 是挂载卷，容器里能看到）：
+docker compose exec ib-viewer python -m scripts.backfill_nav /app/backend/data/flex.xml
+```
+
+回填数据全部来自 Flex（NAV + CNH 汇率一起）。之后刷新循环按 T-1 口径自动续写，无需再跑。
 `backfill_nav` 幂等，可反复运行（`flex` 行覆盖同日 `snapshot` 行）。
 
 ### 每日采集口径（T-1）
