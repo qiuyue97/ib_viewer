@@ -54,6 +54,23 @@ async def _broadcast(msg: str) -> None:
     _clients.difference_update(dead)
 
 
+def _persist_nav(snap) -> None:
+    """从快照 upsert 当天 NAV 行。任何失败只 warning，绝不影响主流程。"""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from database import upsert_nav
+
+        rate = snap.usdcnh_rate
+        nav_cny = snap.total_value_cny
+        nav_usd = nav_cny / rate if rate else 0.0
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        upsert_nav(today, nav_usd, nav_cny, rate, "snapshot")
+    except Exception as exc:
+        logger.warning("nav_history upsert failed: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Background refresh loop — start once via asyncio.create_task()
 # ---------------------------------------------------------------------------
@@ -88,6 +105,7 @@ async def refresh_loop() -> None:
             _payload = json.dumps(data, default=str)
             _consecutive_failures = 0
             logger.info("Snapshot refreshed (usdcnh=%.4f)", snap.usdcnh_rate)
+            _persist_nav(snap)
             await _broadcast(_payload)
 
         except asyncio.TimeoutError:
