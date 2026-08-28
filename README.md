@@ -199,6 +199,20 @@ docker compose exec ib-viewer python -m scripts.backfill_nav /app/backend/data/f
 - 因此曲线卡片显示"截至 X 月 X 日"，与上方实时数字相差约一天的盈亏属正常。
 - `nav_history` 行 `source` 字段：`flex`（回填，权威）/ `snapshot`（每日快照，`flex` 不被其覆盖）。
 
+## IB Gateway 走代理（可选）
+
+IB Gateway 连 IB 用的是裸 socket（`*.ibllc.com` 的 4000/4001 端口）。部分网络
+（如家庭宽带 / 部分境内云主机）会封这些端口，表现为 2FA 能过、但卡在
+"Requesting startup parameters"。IB 官方**只支持 SOCKS 代理，不支持 HTTP 代理**。
+
+在 `.env` 里设 `IBGW_SOCKS_PROXY_HOST` 为 docker 宿主机上 SOCKS 代理的地址即可
+（如 mihomo 桥接网关 `172.17.0.1`），留空则直连、行为不变。原理见
+`ib-gateway/startscripts/10-socks-proxy.sh`（gnzsnz `START_SCRIPTS` 钩子，把
+`-DsocksProxyHost` 注入 IBC 的 `java_vm_options`）。
+
+> 注：`docker compose` 默认桥接网关 IP 每次重建网络可能变化。要固定，可在
+> `docker-compose.yml` 里给 `networks.default` 指定 `ipam.config.subnet`。
+
 ## 注意事项
 
 1. **账户权限**：确保 IB 账户已开通 API 访问权限

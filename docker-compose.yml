@@ -16,12 +16,20 @@ services:
       SAVE_TWS_SETTINGS: "1 00:00"
 
       TWOFA_TIMEOUT_ACTION: restart   # auto-restart on 2FA timeout
+
+      # Optional: route IB Gateway's connection to IB through a SOCKS proxy on
+      # the docker host (for networks that block IB's data ports). Empty in
+      # .env => direct connection, unchanged behaviour. See startscripts/.
+      START_SCRIPTS: startscripts
+      SOCKS_PROXY_HOST: ${IBGW_SOCKS_PROXY_HOST:-}
+      SOCKS_PROXY_PORT: ${IBGW_SOCKS_PROXY_PORT:-7891}
     ports:
       - "4001:4001"   # IB Gateway API port
       - "5900:5900"   # VNC (for manual login if needed)
       - "8100:8000"   # ib-viewer web UI (shared network)
     volumes:
       - ib-gateway-data:/home/ibgateway
+      - ./ib-gateway/startscripts:/home/ibgateway/startscripts:ro
 
   ib-viewer:
     build: .
