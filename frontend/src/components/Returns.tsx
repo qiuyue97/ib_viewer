@@ -38,6 +38,15 @@ export function Returns({ metrics }: { metrics: ReturnMetrics }) {
         <span className="font-medium text-gray-700">¥ {fmt(metrics.total_invested_cny)}</span>
       </div>
       <div className="flex justify-between text-sm text-gray-500">
+        <span>至今收益</span>
+        <span className={`font-medium ${
+          metrics.current_value_cny - metrics.total_invested_cny >= 0
+            ? 'text-green-600' : 'text-red-500'
+        }`}>
+          ¥ {fmt(metrics.current_value_cny - metrics.total_invested_cny)}
+        </span>
+      </div>
+      <div className="flex justify-between text-sm text-gray-500">
         <span>当前总值</span>
         <span className="font-medium text-gray-700">¥ {fmt(metrics.current_value_cny)}</span>
       </div>

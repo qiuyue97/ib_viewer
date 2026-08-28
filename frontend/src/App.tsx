@@ -4,6 +4,8 @@ import { AccountBalance } from './components/AccountBalance'
 import { ExchangeRate } from './components/ExchangeRate'
 import { Positions } from './components/Positions'
 import { Returns } from './components/Returns'
+import { PerformanceChart } from './components/PerformanceChart'
+import { CapitalList } from './components/CapitalList'
 
 const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
 
@@ -40,6 +42,8 @@ export default function App() {
         )}
 
         {ret && <Returns metrics={ret} />}
+        <PerformanceChart refreshKey={snap?.rate_timestamp} />
+        <CapitalList />
       </div>
     </div>
   )
