@@ -38,3 +38,27 @@ export interface WsPayload {
   returns?: ReturnMetrics
   error?: string
 }
+
+export interface PerfPoint {
+  d: string
+  twr_index: number
+  pnl: number
+  nav: number
+  net_contributed: number
+}
+
+export interface PerfSummary {
+  first_injection_date: string | null
+  first_effective_date: string | null
+  net_contributed: number
+  pending_contributed: number
+  pnl: number
+  cumulative_twr_pct: number
+  as_of: string
+}
+
+export interface PerformanceResponse {
+  currency: 'cny' | 'usd'
+  series: PerfPoint[]
+  summary: PerfSummary | null
+}

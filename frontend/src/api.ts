@@ -1,4 +1,4 @@
-import type { CapitalInjection } from './types'
+import type { CapitalInjection, PerformanceResponse } from './types'
 
 const BASE = '/api'
 
@@ -21,4 +21,10 @@ export async function addCapital(body: { amount_cny: number; injected_on: string
 export async function deleteCapital(id: number): Promise<void> {
   const r = await fetch(`${BASE}/capital/${id}`, { method: 'DELETE' })
   if (!r.ok) throw new Error(await r.text())
+}
+
+export async function getPerformance(currency: 'cny' | 'usd'): Promise<PerformanceResponse> {
+  const r = await fetch(`${BASE}/performance?currency=${currency}`)
+  if (!r.ok) throw new Error(await r.text())
+  return r.json()
 }
