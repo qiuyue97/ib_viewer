@@ -125,35 +125,42 @@ FLEX_QUERY_ID=1234567                # Activity Flex Query 的 Query ID
 ```
 
 前置人工操作（写入 README）：在 IB Client Portal → Performance & Reports → Flex Queries
-新建一个 **Activity Flex Query**，勾选 **Change in NAV** 段（提供 `reportDate` 与
-`endingValue`，本币美元）；建议同时勾选 **Statement of Funds** 或 **Base Currency
-Exchange Rate** 以拿到每日 `FXRateToBase`。生成 token。
+新建一个 **Activity Flex Query**，勾选 **Equity Summary in Base** 段
+（产出逐日 `<EquitySummaryByReportDateInBase reportDate="YYYYMMDD" total="...">` 行，
+`total` = 当日账户 NAV，本币美元）。Period 选 "Custom Date Range" 覆盖开户至今
+（单次上限 365 天，更久则分段建多个 Query 或按区间多次请求）。生成 token。
+
+每日 USDCNH **不走 Flex**，统一由回填脚本用 IB 历史数据接口取（免费的 Forex MIDPOINT）。
 
 ```python
-def fetch_nav_history() -> list[tuple[date, float, float | None]]:
+def fetch_nav_history() -> list[tuple[date, float]]:
     """
     Flex Web Service 两步协议：
-      1. GET .../FlexStatementService.SendRequest?t=<token>&q=<query_id>&v=3
-         -> 返回 ReferenceCode + Url
-      2. GET <Url>?t=<token>&q=<ReferenceCode>&v=3   （必要时轮询，等待生成）
-    解析返回 XML，逐条产出 (reportDate, endingValueUSD, usdcnh|None)。
-    Flex 单次查询上限 365 天；如账户更久，按日期区间分多次请求后合并。
-    错误：解析 <FlexStatementResponse Status="Warn/Fail"> 时抛异常，附 ErrorCode/ErrorMessage。
+      1. GET https://gdcdyn.interactivebrokers.com/Universal/servlet/
+             FlexStatementService.SendRequest?t=<token>&q=<query_id>&v=3
+         -> XML: <Status>Success</Status><ReferenceCode>NNN</ReferenceCode><Url>...</Url>
+      2. GET <Url>?t=<token>&q=<ReferenceCode>&v=3   （首次可能返回 "generation in progress"，轮询几次）
+    解析返回 XML 里的 <EquitySummaryByReportDateInBase>，逐条产出 (reportDate, total)。
+    错误：<FlexStatementResponse Status="Warn|Fail"> 或 <Status>Fail</Status> 时抛异常，
+    附 ErrorCode / ErrorMessage。
+    实现用 stdlib：urllib.request + xml.etree.ElementTree，不引第三方依赖。
+    解析逻辑独立成 _parse_send_response(xml) / _parse_statement_xml(xml) 两个纯函数，便于测试。
     """
 ```
 
 #### 3. 回填脚本（`backend/scripts/backfill_nav.py`）
 
 ```
-python -m scripts.backfill_nav
+cd backend && python -m scripts.backfill_nav
 ```
 
 流程：
-1. `flex_client.fetch_nav_history()` 取 `(date, nav_usd, usdcnh?)` 列表。
-2. 对缺 `usdcnh` 的日期：用 `ib_client` 起一个短连接，
-   `reqHistoricalDataAsync(Forex("USDCNH"), durationStr=..., barSizeSetting="1 day", whatToShow="MIDPOINT", useRTH=False)`
-   一次拉够整个区间，按日期取 `close` 补齐。
-3. `nav_cny = nav_usd * usdcnh`，逐行 `upsert_nav(..., source='flex')`。
+1. `flex_client.fetch_nav_history()` 取 `[(date, nav_usd), ...]`。
+2. 用 `ib_client` 起一个短连接，
+   `reqHistoricalDataAsync(Forex("USDCNH"), endDateTime="", durationStr="<覆盖区间> D", barSizeSetting="1 day", whatToShow="MIDPOINT", useRTH=False)`
+   一次拉够整个区间，得到 `{date: close}`。
+3. 每个 NAV 日：`usdcnh = 该日或最近一个交易日的 close`；`nav_cny = nav_usd * usdcnh`；
+   `upsert_nav(date, nav_usd, nav_cny, usdcnh, source='flex')`。
 4. 幂等：可重复运行；逐行 upsert，部分失败不影响其余行。打印写入行数与日期范围。
 
 #### 4. 收益计算（`backend/performance.py`）
@@ -392,8 +399,8 @@ v1 接受此风险；后续可加 Flex 现金流对账作为校验层（见"后�
   缓解：README 写清段选清单；脚本对空结果明确报错
 - **Flex 365 天限制 / 数据留存**：账户更久时需分段请求；超出 IB 留存的历史无法回填。
   当前账户仅 4.5 个月，一次查询即可，暂不受影响
-- **USD 历史汇率来源**：Flex 无 `FXRateToBase` 时依赖 IB 历史 USDCNH。
-  缓解：回填脚本内置该回退路径
+- **回填依赖 IB 连接**：每日 USDCNH 走 IB 历史数据接口（Forex MIDPOINT，免费），
+  故 `backfill_nav.py` 运行时 IB Gateway 必须在线。一次性脚本，可接受。
 
 #### 缓解措施
 - 回填脚本幂等、可反复运行
