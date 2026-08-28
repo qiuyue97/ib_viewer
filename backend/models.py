@@ -40,3 +40,27 @@ class ReturnMetrics(BaseModel):
     annualized_return_pct: float | None  # None if < 1 day of data
     total_invested_cny: float
     current_value_cny: float
+
+
+class PerfPoint(BaseModel):
+    d: date
+    twr_index: float
+    pnl: float
+    nav: float
+    net_contributed: float
+
+
+class PerfSummary(BaseModel):
+    first_injection_date: date | None
+    first_effective_date: date | None
+    net_contributed: float
+    pending_contributed: float
+    pnl: float
+    cumulative_twr_pct: float
+    as_of: date
+
+
+class PerformanceResult(BaseModel):
+    currency: str
+    series: list[PerfPoint]
+    summary: PerfSummary | None
