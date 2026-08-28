@@ -35,6 +35,8 @@ services:
       - IB_CLIENT_ID=1
       - DB_PATH=/app/backend/data/ib_viewer.db
       - IB_ACCOUNT_ID=${IB_ACCOUNT_ID}
+      - FLEX_TOKEN=${FLEX_TOKEN:-}
+      - FLEX_QUERY_ID=${FLEX_QUERY_ID:-}
     depends_on:
       - ib-gateway
 
