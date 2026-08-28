@@ -37,6 +37,11 @@ services:
       - IB_ACCOUNT_ID=${IB_ACCOUNT_ID}
       - FLEX_TOKEN=${FLEX_TOKEN:-}
       - FLEX_QUERY_ID=${FLEX_QUERY_ID:-}
+      # 仅 backfill_nav 的 Flex HTTP 请求走代理（ib_insync 是裸 socket，不受影响）。
+      # 境内主机访问不了 gdcdyn 时，在 .env 设 FLEX_HTTPS_PROXY=http://172.19.0.1:7890
+      - HTTP_PROXY=${FLEX_HTTPS_PROXY:-}
+      - HTTPS_PROXY=${FLEX_HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1
     depends_on:
       - ib-gateway
 
