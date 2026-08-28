@@ -93,8 +93,9 @@ def _parse_statement_xml(xml_text: str) -> list[tuple[date, float, float]]:
 
 
 def _send_request(token: str, query_id: str,
-                  attempts: int = 5, wait: float = 20.0) -> tuple[str, str]:
-    """SendRequest，对"生成中/请稍后"这类临时错误（如 1001）退避重试。"""
+                  attempts: int = 3, wait: float = 15.0) -> tuple[str, str]:
+    """SendRequest。仅对 1001（生成中）少量退避重试——重试太频繁会触发 1025
+    "Too many failed attempts" 临时封禁，那时只能等 ~15 分钟。"""
     last: FlexError | None = None
     for _ in range(attempts):
         try:
@@ -102,8 +103,8 @@ def _send_request(token: str, query_id: str,
                 _http_get(f"{_SEND_URL}?t={token}&q={query_id}&v=3"))
         except FlexError as e:
             last = e
-            if "1001" not in str(e) and "try again" not in str(e).lower():
-                raise                      # 非临时错误直接抛（token 过期 / query 错等）
+            if "1001" not in str(e):       # 其它错误直接抛（1025 封禁 / token 过期 / query 错）
+                raise
             time.sleep(wait)
     raise last or FlexError("Flex SendRequest 一直未成功")
 
