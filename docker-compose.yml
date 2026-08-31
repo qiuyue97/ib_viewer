@@ -13,7 +13,10 @@ services:
       TIME_ZONE: Asia/Shanghai
       RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
       BYPASS_WARNING: "yes"
-      SAVE_TWS_SETTINGS: "1 00:00"
+      # must be a valid IBC SaveTwsSettingsAt value ("hh:mm" / "Every n mins").
+      # persisting settings is what lets the daily auto-restart reconnect with a
+      # token instead of a full 2FA login.
+      SAVE_TWS_SETTINGS: "Every 30 mins"
 
       TWOFA_TIMEOUT_ACTION: restart   # auto-restart on 2FA timeout
 
@@ -30,6 +33,15 @@ services:
     volumes:
       - ib-gateway-data:/home/ibgateway
       - ./ib-gateway/startscripts:/home/ibgateway/startscripts:ro
+    labels:
+      autoheal: "true"
+    healthcheck:
+      # API port is only open once IB Gateway has fully logged in
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4001'"]
+      interval: 30s
+      timeout: 5s
+      retries: 4
+      start_period: 240s   # login (incl. 2FA) can take a couple of minutes
 
   ib-viewer:
     build: .
@@ -61,6 +73,19 @@ services:
     command: sh -c "docker events --filter 'container=ib_viewer-ib-gateway-1' --filter 'event=start' | while read line; do echo \"[\$(date)] ib-gateway restarted, restarting ib-viewer...\"; docker restart ib_viewer-ib-viewer-1; echo \"[\$(date)] ib-viewer restart completed\"; sleep 5; done"
     depends_on:
       - ib-gateway
+
+  # restarts ib-gateway if its healthcheck goes unhealthy (e.g. a failed
+  # nightly re-login that leaves IBC stuck on a dialog).
+  autoheal:
+    image: willfarrell/autoheal:latest
+    restart: always
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: "30"
+      AUTOHEAL_START_PERIOD: "300"
+      CURL_TIMEOUT: "10"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   ib-gateway-data:

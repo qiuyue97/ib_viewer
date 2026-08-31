@@ -95,6 +95,8 @@ npm run build
 - **ib-gateway**: IB 官方网关容器，处理 TWS 连接
 - **ib-viewer**: 主应用容器（后端 + 前端）
 - **watchdog**: 监控容器，在 ib-gateway 重启时自动重启应用
+- **autoheal**: 监控容器，ib-gateway 的 healthcheck（探测 :4001）持续失败时自动重启它
+  （例如夜间自动重启后卡在登录对话框的情况）
 
 ### 端口映射
 
