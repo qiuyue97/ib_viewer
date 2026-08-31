@@ -13,10 +13,12 @@ services:
       TIME_ZONE: Asia/Shanghai
       RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
       BYPASS_WARNING: "yes"
-      # must be a valid IBC SaveTwsSettingsAt value ("hh:mm" / "Every n mins").
-      # persisting settings is what lets the daily auto-restart reconnect with a
-      # token instead of a full 2FA login.
-      SAVE_TWS_SETTINGS: "Every 30 mins"
+      # one settings save shortly before AUTO_RESTART_TIME. Persisting ibg.xml
+      # (it holds the session token) is what lets a cold restart — host reboot,
+      # autoheal kicking a stuck gateway — reconnect without a 2FA login. IBC
+      # also saves once right after login, so once a day is plenty; "Every n
+      # mins" just churns the file for no benefit.
+      SAVE_TWS_SETTINGS: "23:45"
 
       TWOFA_TIMEOUT_ACTION: restart   # auto-restart on 2FA timeout
 

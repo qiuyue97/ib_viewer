@@ -212,6 +212,19 @@ IB Gateway 连 IB 用的是裸 socket（`*.ibllc.com` 的 4000/4001 端口）。
 原理见 `ib-gateway/startscripts/10-socks-proxy.sh`（gnzsnz `START_SCRIPTS` 钩子，
 把 `-DsocksProxyHost` 注入 IBC 的 `java_vm_options`）。
 
+## 登录 / 2FA / 磁盘占用
+
+- **每晚** `AUTO_RESTART_TIME` 到点，IB Gateway soft restart，用 `ibg.xml` 里缓存的
+  session token 重连，**不弹 2FA**。
+- **每周一次**（IBKR 周末维护后作废 session）下一次重启退化成完整登录，**弹一次 2FA**，
+  这是 IB 策略、去不掉。卡在登录弹窗时由 `autoheal`（探测 `:4001`，连续失败自动重启
+  ib-gateway）兜底。
+- `SAVE_TWS_SETTINGS` 设成 `23:45`——auto-restart 前把 `ibg.xml` 落盘一次即够，
+  冷重启（宿主机重启 / autoheal）也能免 2FA 重连。
+- `ib-gateway/startscripts/20-tidy.sh` 每次启动清理 `~/Jts` 下 14 天前的
+  `launcher.*.log` 与 `ibgateway.*.ibgzenc`（IB Gateway 只进不出的日志/会话快照）。
+  镜像升小版本后 `~/Jts/ibgateway/<旧版本>/`（约 240 MB）需手动删。
+
 ## 注意事项
 
 1. **账户权限**：确保 IB 账户已开通 API 访问权限
