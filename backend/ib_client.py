@@ -82,12 +82,24 @@ async def _ensure_connected():
             port=int(os.getenv("IB_PORT", "4002")),
             clientId=int(os.getenv("IB_CLIENT_ID", "1")),
             readonly=True,
+            # ib_insync's default 4s is too short while IB Gateway is still
+            # finishing its nightly restart; the account-updates sync then
+            # times out (it only logs, never raises).
+            timeout=20,
         )
         # Type 4 = delayed frozen (free). During market hours: ~15-20 min delayed.
         # After market close / weekends: returns last known ("frozen") price.
         # Confirmed from wrapper.py: delayed tick types (68/75) write to the same
         # ticker.last / ticker.close fields as real-time tick types (4/9).
         _ib.reqMarketDataType(4)
+
+    # A connection whose account-updates subscription never synced has an empty
+    # accountValues(): cash would silently read 0 while positions look fine.
+    # Drop it so the next refresh reconnects, instead of publishing bad numbers.
+    account_id = os.getenv("IB_ACCOUNT_ID", "")
+    if not any(v.tag == "NetLiquidation" for v in _ib.accountValues(account=account_id)):
+        _ib.disconnect()
+        raise ConnectionError("IB account values not synced; reconnecting")
 
 
 async def _get_usdcnh_rate() -> tuple[float, str]:
